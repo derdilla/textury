@@ -121,7 +121,7 @@ impl App {
         email: String,
         password: String,
     ) -> CreateAccountResult {
-        use argon2::{Argon2, PasswordHasher, password_hash::SaltString};
+        use argon2::{Argon2, PasswordHasher};
         use crate::token_manager::TokenUseResult;
 
         if name.len() < 4 || password.len() < 8 {
@@ -148,12 +148,11 @@ impl App {
         };
 
         // Save account
-        let salt = SaltString::generate(&mut argon2::password_hash::rand_core::OsRng);
         let argon2 = Argon2::default();
-        let Ok(password_hash) = argon2.hash_password(password.as_bytes(), &salt) else {
+        let Ok(password_hash) = argon2.hash_password(password.as_bytes()) else {
             return CreateAccountResult::BadRequest;
         };
-        let password_hash = password_hash.serialize().to_string();
+        let password_hash = password_hash.to_string();
         let is_admin = !self.settings.open_sign_ups() && issuer.is_none();
         let uid = UserId::random();
         sqlx::query!(r#"INSERT INTO users (id, name, email, password_hash, is_admin, invited_by)

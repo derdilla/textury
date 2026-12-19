@@ -196,11 +196,15 @@ impl<S: SandboxManager> WebsocketProject<S> {
                     warn!("Received invalid base64 data");
                     return;
                 };
-                self.inner.crdt.apply_update(&update, user).await;
-                self.clients.send_to_all_except(user, &WsServerMessage::DocUpdate(WsServerDocUpdate {
-                    t: WsServerDocUpdateT::U,
-                    update: encoded_update
-                })).await;
+                let res = self.inner.crdt.apply_update(&update, user).await;
+                if !res {
+                    info!("Apply failed, not safe to forward")
+                } else {
+                    self.clients.send_to_all_except(user, &WsServerMessage::DocUpdate(WsServerDocUpdate {
+                        t: WsServerDocUpdateT::U,
+                        update: encoded_update
+                    })).await;
+                }
             }
             WsClientMessage::Awareness(update) => {
                 self.clients.send_to_all_except(user, &WsServerMessage::Awareness(WsServerAwareness {

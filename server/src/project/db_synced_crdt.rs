@@ -22,7 +22,7 @@ impl DbSyncedCRDT {
     }
 
     // --- Input ---
-    pub async fn apply_update(&self, message: impl AsRef<[u8]>, user: types::UserId) {
+    pub async fn apply_update(&self, message: impl AsRef<[u8]>, user: types::UserId) -> bool {
         let success = self.doc.lock().unwrap().apply_update_from_binary_v1(message)
                 .inspect_err(|e| warn!("Unable to apply update: {e}"))
                 .is_ok();
@@ -30,6 +30,7 @@ impl DbSyncedCRDT {
             // TODO(perf): store individual updates in DB with periodic batching
             self.store_doc_to_db(user).await;
         }
+        success
     }
 
     pub async fn set_asset(&self, uuid: String, data: Vec<u8>, user: types::UserId) {
