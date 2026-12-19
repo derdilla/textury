@@ -4,7 +4,7 @@ import { useRouter } from "vue-router";
 
 const props = withDefaults(
   defineProps<{
-    type?: "generic" | "project" | "settings";
+    type?: "generic" | "project" | "settings" | "kicked";
   }>(),
   {
     type: "generic",
@@ -32,6 +32,15 @@ const config = computed(() => {
         buttonText: "Go to Settings",
         buttonIcon: "arrow_back",
         action: () => router.push({ name: "settings" }),
+      };
+    case "kicked":
+      return {
+        icon: "folder_off",
+        title: "You got kicked",
+        description: "The project owner removed you from this project. If you think this is an error, please contact them for a new invite.",
+        buttonText: "Go to Projects",
+        buttonIcon: "arrow_back",
+        action: () => router.push({ name: "projects" }),
       };
     case "generic":
     default:

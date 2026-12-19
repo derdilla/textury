@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::io::DuplexStream;
 use tokio::sync::{mpsc};
-use tracing::{error, trace, warn};
+use tracing::{error, info, trace, warn};
 use crate::project::zip_fs::ZipFS;
 
 const PING_TIMEOUT: Duration = Duration::from_secs(30);
@@ -76,9 +76,35 @@ impl<S: SandboxManager> WebsocketProject<S> {
         self.clients.kick(user)
     }
 
-    pub fn set_permissions(&self, user: types::UserId, perms: ProjectPermissionLevel) {
+    pub async fn set_permissions(&self, user: types::UserId, perms: ProjectPermissionLevel) {
         self.member_permissions.write().unwrap()
             .insert(user, perms);
+        self.clients.send_to(user, &WsServerMessage::ProjectPermissionsUpdated(types::WsServerProjectPermissionsUpdated {
+            t: types::WsServerProjectPermissionsUpdatedT::PermissionsUpdated,
+            permissions: perms,
+        })).await;
+    }
+
+    pub async fn update_title(&self, new_title: String) {
+        self.clients.broadcast(&WsServerMessage::ProjectTitleUpdated(types::WsServerProjectTitleUpdated {
+            t: types::WsServerProjectTitleUpdatedT::TitleUpdated,
+            title: new_title,
+        })).await;
+    }
+
+    pub async fn update_owner(&self, new_owner: types::UserId) {
+        self.clients.broadcast(&WsServerMessage::ProjectOwnerUpdated(types::WsServerProjectOwnerUpdated {
+            t: types::WsServerProjectOwnerUpdatedT::OwnerUpdated,
+            owner: new_owner,
+        })).await;
+    }
+
+    pub async fn update_members(&self, new_members: Vec<types::UserId>) {
+        info!("Sending MembersUpdated event");
+        self.clients.broadcast(&WsServerMessage::ProjectMembersUpdated(types::WsServerProjectMembersUpdated {
+            t: types::WsServerProjectMembersUpdatedT::MembersUpdated,
+            members: new_members,
+        })).await;
     }
 
     pub async fn connect(&self, ws: WebSocket, user: types::UserId) {
@@ -312,7 +338,7 @@ mod broadcast {
     use futures::{FutureExt, TryFutureExt};
     use tokio::sync::mpsc;
     use tokio_util::sync::CancellationToken;
-use tracing::error;
+use tracing::{error, info};
 
     use crate::api::{types::{self, WsServerMessage}, websocket::SendActorHandle};
 
@@ -321,6 +347,7 @@ use tracing::error;
         Deregister(types::UserId),
         Kick(types::UserId),
         SendToAllExcept(Option<types::UserId>, Message),
+        SendTo(types::UserId, Message),
     }
 
     struct BroadcastActor {
@@ -353,10 +380,18 @@ use tracing::error;
                     let Some(token) = self.cancel_tokens.remove(&user_id) else { return };
                     token.cancel();
                     let removed = self.connected.remove(&user_id).expect("cancel_tokens element exists without connected");
+                    removed.send(&WsServerMessage::kicked()).await;
                     removed.send_raw(Message::Close(None)).await;
                     self.user_count.send_replace(self.connected.len());
                 },
                 BroadcastActorMessage::SendToAllExcept(user_id, message) => self.send_to_all_except(user_id, message).await,
+                BroadcastActorMessage::SendTo(user_id, message) =>  {
+                    let Some(user) = self.connected.get(&user_id) else {
+                        info!("Tried to send message to disconnected {}: {:?}", user_id, message.to_text());
+                        return;
+                    };
+                    user.send_raw(message).await;
+                },
             }
         }
 
@@ -409,6 +444,11 @@ use tracing::error;
         pub fn send_to_all_except(&self, user_id: types::UserId, message: &WsServerMessage) -> impl Future<Output = ()> {
             let message = serde_json::to_string(message).unwrap();
             self.send(BroadcastActorMessage::SendToAllExcept(Some(user_id), Message::from(message)))
+        }
+
+        pub fn send_to(&self, user_id: types::UserId, message: &WsServerMessage) -> impl Future<Output = ()> {
+            let message = serde_json::to_string(message).unwrap();
+            self.send(BroadcastActorMessage::SendTo(user_id, Message::from(message)))
         }
 
         fn send(&self, msg: BroadcastActorMessage) -> impl Future<Output = ()> {

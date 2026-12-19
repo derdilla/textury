@@ -7,6 +7,13 @@ use crate::{compilation};
 
 include!(concat!(env!("OUT_DIR"), "/api_types.rs"));
 
+impl WsServerMessage {
+    pub fn kicked() -> WsServerMessage {
+        WsServerMessage::Kicked(WsServerKicked { t: WsServerKickedT::Kicked })
+    }
+}
+
+
 #[derive(Serialize, Deserialize, sqlx::Type, Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[serde(transparent)]
 #[sqlx(transparent)]

@@ -78,6 +78,13 @@ const router = createRouter({
       meta: { requiresAuth: true },
     },
     {
+      path: '/kicked',
+      name: 'kicked',
+      component: NotFoundView,
+      meta: { requiresAuth: true },
+      props: { type: 'kicked' }
+    },
+    {
       path: '/:pathMatch(.*)*',
       name: 'notFound',
       component: NotFoundView,

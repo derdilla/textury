@@ -193,7 +193,7 @@ impl App {
             uid, share.project_id, share.initial_perms).execute(&mut *tx).await.unwrap();
         tx.commit().await.unwrap();
         if let Some(project) = self.projects.read().await.get(&share.project_id) {
-            project.set_permissions(uid, share.initial_perms);
+            project.set_permissions(uid, share.initial_perms).await;
         }
         Some((uid, share.project_id))
     }
@@ -216,6 +216,7 @@ impl App {
                     return;
                 },
             }
+            // TODO: send members update via ws
         }
 
         sqlx::query!("UPDATE projects SET last_modified_by = owner_id WHERE last_modified_by = ?", user_id)
@@ -623,8 +624,12 @@ impl App {
         sqlx::query!("INSERT INTO project_memberships (user_id, project_id, perms) VALUES (?, ?, ?)",
             user_id, project, perms).execute(&mut *tx).await.unwrap();
         tx.commit().await.unwrap();
+        let project_id = project;
         if let Some(project) = self.projects.read().await.get(&project) {
-            project.set_permissions(user_id, perms);
+            if let Some(members) = self.get_project_member_ids(project_id).await {
+                project.update_members(members.collect()).await;
+            }
+            project.set_permissions(user_id, perms).await;
         }
         true
     }
@@ -666,17 +671,28 @@ impl App {
     pub(crate) async fn change_title(&self, project_id: ProjectId, user_id: UserId, new_title: String) -> bool {
         let res = sqlx::query!("UPDATE projects SET title = ? WHERE id = ? AND owner_id = ?",
             new_title, project_id, user_id).execute(&self.conn).await;
-        res.unwrap().rows_affected() > 0
+        if res.unwrap().rows_affected() < 1 {
+            return false
+        };
+        if let Some(project) = self.projects.read().await.get(&project_id) {
+            project.update_title(new_title).await;
+        }
+        true
     }
 
     pub(crate) async fn remove_user_from_project(&self, project_id: ProjectId, user_id: UserId) {
         let mut transaction = self.conn.begin().await.unwrap();
         match remove_user_from_project(&mut transaction, project_id, user_id).await {
             Ok(_) => {
+                let res = transaction.commit().await;
+
                 if let Some(project) = self.projects.read().await.get(&project_id) {
                     project.kick(user_id).await;
+                    if let Some(members) = self.get_project_member_ids(project_id).await {
+                        project.update_members(members.collect()).await;
+                    }
                 }
-                transaction.commit().await
+                res
             },
             Err(e) => {
                 error!("Transaction failed: {}", e);
@@ -756,6 +772,9 @@ impl App {
 
         if let Some(project) = self.projects.read().await.get(&project_id) {
             project.kick(user_id).await;
+            if let Some(members) = self.get_project_member_ids(project_id).await {
+                project.update_members(members.collect()).await;
+            }
         }
     }
 
@@ -768,7 +787,7 @@ impl App {
         }
 
         if let Some(project) = self.projects.read().await.get(&project_id) {
-            project.set_permissions(user_id, permissions);
+            project.set_permissions(user_id, permissions).await;
         }
     }
 
@@ -784,6 +803,11 @@ impl App {
         if result.rows_affected() < 1 {
             warn!("Failed to transfer ownership of {} to {}", project_id, user_id);
         }
+
+        if let Some(project) = self.projects.read().await.get(&project_id) {
+            project.update_owner(user_id).await;
+        }
+
         TransferOwnershipResult::Success
     }
 }

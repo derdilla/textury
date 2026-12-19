@@ -1243,6 +1243,11 @@ components:
         - $ref: '#/components/schemas/WSServerLog'
         - $ref: '#/components/schemas/WSServerSetPdf'
         - $ref: '#/components/schemas/WSServerAssetUpdated'
+        - $ref: '#/components/schemas/WSServerProjectTitleUpdated'
+        - $ref: '#/components/schemas/WSServerProjectOwnerUpdated'
+        - $ref: '#/components/schemas/WSServerProjectMembersUpdated'
+        - $ref: '#/components/schemas/WSServerProjectPermissionsUpdated'
+        - $ref: '#/components/schemas/WSServerKicked'
       discriminator:
         propertyName: t
         mapping:
@@ -1252,6 +1257,11 @@ components:
           log: '#/components/schemas/WSServerLog'
           setPdf: '#/components/schemas/WSServerSetPdf'
           assetUpdated: '#/components/schemas/WSServerAssetUpdated'
+          titleUpdated: '#/components/schemas/WSServerProjectTitleUpdated'
+          ownerUpdated: '#/components/schemas/WSServerProjectOwnerUpdated'
+          membersUpdated: '#/components/schemas/WSServerProjectMembersUpdated'
+          permissionsUpdated: '#/components/schemas/WSServerProjectPermissionsUpdated'
+          kicked: '#/components/schemas/WSServerKicked'
     WSServerDocUpdate:
       type: object
       required:
@@ -1327,3 +1337,57 @@ components:
           enum: ['assetUpdated']
         uuid:
           type: string
+    WSServerProjectTitleUpdated:
+      type: object
+      required:
+        - t
+        - title
+      properties:
+        t:
+          type: string
+          enum: ['titleUpdated']
+        title:
+          type: string
+    WSServerProjectOwnerUpdated:
+      type: object
+      required:
+        - t
+        - owner
+      properties:
+        t:
+          type: string
+          enum: ['ownerUpdated']
+        owner:
+          $ref: '#/components/schemas/UserId'
+    WSServerProjectMembersUpdated:
+      type: object
+      required:
+        - t
+        - members
+      properties:
+        t:
+          type: string
+          enum: ['membersUpdated']
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/UserId'
+    WSServerProjectPermissionsUpdated:
+      type: object
+      required:
+        - t
+        - permissions
+      properties:
+        t:
+          type: string
+          enum: ['permissionsUpdated']
+        permissions:
+          $ref: '#/components/schemas/ProjectPermissionLevel'
+    WSServerKicked:
+      type: object
+      required:
+        - t
+      properties:
+        t:
+          type: string
+          enum: ['kicked']
