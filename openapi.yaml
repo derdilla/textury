@@ -691,6 +691,18 @@ paths:
           description: Setting updated successfully
         '401':
           description: User is not an administrator
+  /settings/backup:
+    post:
+      summary: Create a backup once
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Backup created
+        '401':
+          description: User is not an administrator
+        '500':
+          description: Backup creation failed
   /settings/users:
     get:
       summary: Get list of all registered users
@@ -941,6 +953,7 @@ components:
         - maxCompileDuration
         - maxCompileMemory
         - maxProjectCount
+        - backupsPossible
       properties:
         openSignUps:
           type: boolean
@@ -957,6 +970,8 @@ components:
         maxProjectCount:
           type: integer
           minimum: 0
+        backupsPossible:
+          type: boolean
     LoginRequest:
       type: object
       required:

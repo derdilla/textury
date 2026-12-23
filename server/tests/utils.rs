@@ -4,7 +4,7 @@ use tower_cookies::CookieManagerLayer;
 
 /// Start a test server returning API-url an registration token.
 pub async fn test_server() -> TestServer {
-    let app = server::app::App::new("sqlite::memory:")
+    let app = server::app::App::new("sqlite::memory:", None)
         .await.unwrap();
     let token = app.add_registration_token(None).await;
     let state = app.clone();

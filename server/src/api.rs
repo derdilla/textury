@@ -7,7 +7,7 @@ pub mod websocket;
 use std::time::Instant;
 
 use axum::{
-    Router, extract::{Request, State}, http::StatusCode, middleware::{self, Next}, response::{IntoResponse, Response}, routing::delete,
+    Router, extract::{Request, State}, http::StatusCode, middleware::{self, Next}, response::{IntoResponse, Response}
 };
 use tower_cookies::{Cookies, cookie};
 use tracing::{event};
@@ -17,7 +17,7 @@ use crate::{
 };
 
 pub async fn router(app: App) -> Router<App> {
-    use axum::routing::{any, get, post, put};
+    use axum::routing::{any, get, post, put, delete};
 
     KEY.set(cookie::Key::generate()).unwrap();
 
@@ -54,6 +54,7 @@ pub async fn router(app: App) -> Router<App> {
         .route("/settings/maxCompileDuration", put(settings::set_max_compile_duration))
         .route("/settings/maxCompileMemory", put(settings::set_max_compile_memory))
         .route("/settings/maxProjectCount", put(settings::set_max_project_count))
+        .route("/settings/backup", post(settings::create_backup))
         .route("/settings/users", get(settings::list_users))
         .route("/settings/users/invite", post(login::create_invite))
         .route("/settings/users/{userId}",
@@ -73,6 +74,18 @@ pub async fn router(app: App) -> Router<App> {
         .merge(server_setting)
         .merge(authenticated_routes)
         .route_layer(middleware::from_fn(tracing_middleware))
+}
+
+pub fn localhost_admin_router(app: App) -> Router {
+    use axum::routing::{get, post};
+    Router::new()
+        .route("/backup", post(admin_bu))
+        .route("/registrationToken", get(async |State(app): State<App>| app.add_registration_token(None).await))
+        .with_state(app)
+}
+
+async fn admin_bu(State(app): State<App>) -> StatusCode {
+    if app.backup().await.is_ok() { StatusCode::OK } else { StatusCode::INTERNAL_SERVER_ERROR }
 }
 
 /// Gets user if in DB and id is in cookie.

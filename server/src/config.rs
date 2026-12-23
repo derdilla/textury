@@ -11,6 +11,8 @@ pub struct Config {
     pub socket: String,
     pub db_path: String,
     pub idm_provides: Vec<IdentityProvider>,
+    pub backup_path: Option<String>,
+    pub admin_socket: Option<String>,
     // TODO: compiler file paths
 }
 
@@ -49,6 +51,10 @@ impl Config {
                 .or(file.database)
                 .expect("missing database config"),
             idm_provides: file.idp.unwrap_or(Vec::new()),
+            backup_path: cli.backup_path
+                .or(file.backup_path),
+            admin_socket: cli.admin_socket
+                .or(file.admin_socket),
         })
     }
 }
@@ -65,6 +71,10 @@ struct CLI {
     socket: Option<String>,
     #[arg(short, long, env = "TEXTURY_DB_PATH")]
     db_path: Option<String>,
+    #[arg(short, long, env = "TEXTURY_BACKUP_PATH")]
+    backup_path: Option<String>,
+    #[arg(short, long, env = "TEXTURY_ADMIN_SOCKET_PATH")]
+    admin_socket: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -72,4 +82,6 @@ struct ConfigFile {
     socket: Option<String>,
     database: Option<String>,
     idp: Option<Vec<IdentityProvider>>,
+    backup_path: Option<String>,
+    admin_socket: Option<String>
 }

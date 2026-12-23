@@ -1,4 +1,5 @@
 use axum::{Extension, Json, extract::{Path, State}, http::StatusCode, response::{IntoResponse, Response}};
+use tracing::error;
 
 use crate::{api, app::{self, App}};
 
@@ -13,6 +14,7 @@ pub(crate) async fn get_settings(
         max_compile_duration: settings.max_compile_duration(),
         max_compile_memory: settings.max_compile_memory(),
         max_project_count: settings.max_project_count(),
+        backups_possible: app.can_create_backups(),
     })
 }
 
@@ -68,6 +70,19 @@ pub(crate) async fn set_max_project_count(
 ) -> Result<(), String> {
     assert!(user.is_admin);
     app.settings().set_max_project_count(value).await
+}
+
+pub(crate) async fn create_backup(
+    State(app): State<App>,
+    Extension(user): Extension<app::UserPrivateSummary>,
+) -> StatusCode {
+    assert!(user.is_admin);
+    if let Err(e) = app.backup().await {
+        error!("Failed to create backup: {:?}", e);
+        StatusCode::INTERNAL_SERVER_ERROR
+    } else {
+        StatusCode::OK
+    }
 }
 
 pub(crate) async fn list_users(

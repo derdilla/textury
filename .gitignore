@@ -7,3 +7,4 @@ frontend/src/api/generated/
 .env
 db.sqlite-shm
 db.sqlite-wal
+backups/

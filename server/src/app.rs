@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,8 +10,10 @@ use crate::project::{local_sandbox_manager};
 use crate::settings::ServerSettings;
 use crate::token_manager::TokenManager;
 use crate::{api};
+use anyhow::{Context, bail};
 use sqlx::{Sqlite, SqlitePool};
 use time::OffsetDateTime;
+use time::macros::format_description;
 use tokio::io::DuplexStream;
 use tokio::sync::{RwLock};
 use tracing::{error, info, warn};
@@ -23,38 +27,55 @@ pub struct App {
     projects: Arc<RwLock<HashMap<ProjectId, Arc<websocket::WebsocketProject<Manager>>>>>,
     settings: Arc<ServerSettings>,
     sandbox_manager: Arc<Manager>,
+    backup_dir: Option<PathBuf>,
 }
 
 impl App {
-    pub async fn new(db_path: &str) -> Result<Self, String> {
-        let conn = Self::initialize_db(db_path).await?;
+    pub async fn new(db_path: &str, backup_dir: Option<String>) -> anyhow::Result<Self> {
+        let conn = Self::initialize_db(db_path).await
+            .context("DB init failed")?;
         let sandbox_manager = Arc::new(local_sandbox_manager::LocalSandboxManager::new().await);
+
+        let backup_dir = if let Some(backup_dir) = backup_dir {
+            let backup_dir = PathBuf::from(backup_dir);
+            let metadata = fs::metadata(&backup_dir)
+                .context("Unable to retrieve backup dir metadata")?;
+            if !metadata.is_dir() {
+                bail!("Backup directory does not exist");
+            }
+            if metadata.permissions().readonly() {
+                bail!("Not allowed to write to backup directory");
+            }
+            Some(backup_dir)
+        } else { None };
         Ok(Self {
             token_manager: Arc::new(TokenManager::new(conn.clone())),
             settings: Arc::new(ServerSettings::new(conn.clone()).await),
             sandbox_manager,
             projects: Default::default(),
             conn,
+            backup_dir,
         })
     }
 
     #[cfg(test)]
-    pub async fn test_db() -> Result<SqlitePool, String> {
+    pub async fn test_db() -> anyhow::Result<SqlitePool> {
         Self::initialize_db("sqlite::memory:").await
     }
 
-    async fn initialize_db(db_path: &str) -> Result<SqlitePool, String> {
+    async fn initialize_db(db_path: &str) -> anyhow::Result<SqlitePool> {
         let conn = SqlitePool::connect(db_path).await.unwrap();
 
         // In he default configuration performance is bad.
 
         // https://sqlite.org/wal.html
-        sqlx::query("PRAGMA journal_mode=WAL;").execute(&conn).await.unwrap();
+        sqlx::query("PRAGMA journal_mode=WAL;").execute(&conn).await?;
         // https://sqlite.org/pragma.html#pragma_synchronous
-        sqlx::query("PRAGMA synchronous=NORMAL;").execute(&conn).await.unwrap();
+        // Backup relies on this
+        sqlx::query("PRAGMA synchronous=NORMAL;").execute(&conn).await?;
 
         // https://sqlite.org/lang_analyze.html
-        sqlx::query("PRAGMA optimize=0x10002;").execute(&conn).await.unwrap();
+        sqlx::query("PRAGMA optimize=0x10002;").execute(&conn).await?;
         {
             let conn = conn.clone();
             tokio::task::spawn(async move {
@@ -69,10 +90,39 @@ impl App {
             });
         }
 
-        sqlx::migrate!("./migrations").run(&conn).await.unwrap();
-        sqlx::query("PRAGMA optimize;").execute(&conn).await.unwrap();
+        sqlx::migrate!("./migrations").run(&conn).await?;
+        sqlx::query("PRAGMA optimize;").execute(&conn).await?;
 
         Ok(conn)
+    }
+
+    async fn backup_db_inner(&self, backup_path: &str) -> anyhow::Result<()> {
+        // The backup API (https://sqlite.org/c3ref/backup_finish.html#sqlite3backupinit)
+        // would probably may be be faster and incremental, but its not yet exposed:
+        // https://github.com/transact-rs/sqlx/issues/190
+
+        if fs::exists(&backup_path).is_ok_and(|e| e) {
+            bail!("Backup already exists");
+        }
+
+        sqlx::query("VACUUM INTO ?").bind(backup_path).persistent(false)
+            .execute(&self.conn).await
+            .context("VACUUM INTO failed")?;
+        Ok(())
+    }
+
+    pub async fn backup(&self) -> anyhow::Result<()> {
+        let backup_dir = self.backup_dir.clone()
+            .context("No backup directory configured on start-up")?;
+        let file_name = time::Timestamp::now()
+            .format(format_description!("textury-[year]-[month]-[day]_[hour]-[minute]-[second].sqlite"))?;
+        let backup_file = backup_dir.join(file_name);
+        self.backup_db_inner(&backup_file.to_string_lossy()).await
+            .context("Backup failed")
+    }
+
+    pub fn can_create_backups(&self) -> bool {
+        self.backup_dir.is_some()
     }
 
     pub fn settings(&self) -> &ServerSettings {
@@ -992,7 +1042,7 @@ use crate::{api::types::{self, CreatePublicShareResponse}, app::{self, App, Crea
 
     #[tokio::test]
     async fn can_create_accounts() {
-        let app = App::new("sqlite::memory:").await.unwrap();
+        let app = App::new("sqlite::memory:", None).await.unwrap();
 
         let token = app.add_registration_token(None).await;
         let res = app
@@ -1012,7 +1062,7 @@ use crate::{api::types::{self, CreatePublicShareResponse}, app::{self, App, Crea
 
     #[tokio::test]
     async fn can_login() {
-        let app = App::new("sqlite::memory:").await.unwrap();
+        let app = App::new("sqlite::memory:", None).await.unwrap();
 
         let token = app.add_registration_token(None).await;
         let res = app
@@ -1038,7 +1088,7 @@ use crate::{api::types::{self, CreatePublicShareResponse}, app::{self, App, Crea
 
     #[tokio::test]
     async fn cant_create_accounts_without_token() {
-        let app = App::new("sqlite::memory:").await.unwrap();
+        let app = App::new("sqlite::memory:", None).await.unwrap();
 
         let res = app
             .register(
@@ -1053,7 +1103,7 @@ use crate::{api::types::{self, CreatePublicShareResponse}, app::{self, App, Crea
 
     #[tokio::test]
     async fn doesnt_generate_same_token_twice() {
-        let app = App::new("sqlite::memory:").await.unwrap();
+        let app = App::new("sqlite::memory:", None).await.unwrap();
 
         let token1 = app.add_registration_token(None).await;
         let token2 = app.add_registration_token(None).await;
@@ -1062,7 +1112,7 @@ use crate::{api::types::{self, CreatePublicShareResponse}, app::{self, App, Crea
 
     #[tokio::test]
     async fn cant_login_with_wrong_password() {
-        let app = App::new("sqlite::memory:").await.unwrap();
+        let app = App::new("sqlite::memory:", None).await.unwrap();
 
         let token = app.add_registration_token(None).await;
         let res = app
@@ -1085,7 +1135,7 @@ use crate::{api::types::{self, CreatePublicShareResponse}, app::{self, App, Crea
 
     #[tokio::test]
     async fn can_create_and_list_projects() {
-        let app = App::new("sqlite::memory:").await.unwrap();
+        let app = App::new("sqlite::memory:", None).await.unwrap();
 
         let token = app.add_registration_token(None).await;
         let res = app
@@ -1125,7 +1175,7 @@ use crate::{api::types::{self, CreatePublicShareResponse}, app::{self, App, Crea
 
     #[tokio::test]
     async fn admins_can_issue_tokens() {
-        let app = App::new("sqlite::memory:").await.unwrap();
+        let app = App::new("sqlite::memory:", None).await.unwrap();
         assert_eq!(app.user_count().await, 0);
 
         let token = app.add_registration_token(None).await;
@@ -1166,7 +1216,7 @@ use crate::{api::types::{self, CreatePublicShareResponse}, app::{self, App, Crea
 
     #[tokio::test]
     async fn open_signups_setting_works() {
-        let app = App::new("sqlite::memory:").await.unwrap();
+        let app = App::new("sqlite::memory:", None).await.unwrap();
         assert_eq!(app.settings.open_sign_ups(), false);
         assert_eq!(app.user_count().await, 0);
 
@@ -1370,7 +1420,7 @@ use crate::{api::types::{self, CreatePublicShareResponse}, app::{self, App, Crea
 
     #[tokio::test]
     async fn can_update_user_data() {
-        let app = App::new("sqlite::memory:").await.unwrap();
+        let app = App::new("sqlite::memory:", None).await.unwrap();
 
         let token = app.add_registration_token(None).await;
         let CreateAccountResult::Created { id } = app.register(
@@ -1437,7 +1487,7 @@ use crate::{api::types::{self, CreatePublicShareResponse}, app::{self, App, Crea
 
     /// Sets up app with one admin and one dummy user.
     pub async fn sample_app() -> (App, app::UserPrivateSummary, app::UserPrivateSummary) {
-        let app = App::new("sqlite::memory:").await.unwrap();
+        let app = App::new("sqlite::memory:", None).await.unwrap();
 
         let token = app.add_registration_token(None).await;
         let register_result = app

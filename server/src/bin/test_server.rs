@@ -16,8 +16,11 @@ async fn main() {
     let config = config::Config {
         socket: "127.0.0.1:3000".into(),
         db_path: "sqlite::memory:".into(),
-        idm_provides: Vec::new() };
-    let state = App::new(&config.db_path).await.expect("App start failed");
+        idm_provides: Vec::new(),
+        backup_path: None,
+        admin_socket: None,
+    };
+    let state = App::new(&config.db_path, None).await.expect("App start failed");
 
     let app = Router::new()
         .route("/testGetInitialRegistrationToken", get(async |State(app): State<App>| {

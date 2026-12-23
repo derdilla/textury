@@ -3,6 +3,7 @@ import type { SettingsConfiguration } from "@/features/settings/utils/settingsSc
 import ConfirmationModal from "@/shared/components/composites/ConfirmationModal.vue";
 import { useAuthStore } from "@/shared/stores/authStore";
 import AdminUserListRow from "@/features/settings/components/custom/rows/AdminUserListRow.vue";
+import { api } from "@/api";
 
 export const accountSettingsConfig = {
   defaultTabId: "profile",
@@ -219,6 +220,36 @@ export const accountSettingsConfig = {
               description: "Number of kilobytes a single compilation is allowed to take.",
               defaultValue: 42,
               icon: "memory_alt",
+            },
+          ],
+        },{
+          id: "backups",
+          title: "Backups",
+          items: [
+            {
+              id: "backupsPossible",
+              type: "switch",
+              title: "Allow Backups",
+              description: "Whether administrators or server-processes can create backups.",
+              disabled: true,
+              disabledReason: "Backups must be configured before server startup",
+              icon: "storage",
+            },
+            {
+              id: "backupNow",
+              type: "action",
+              title: "Create Manual Backup",
+              description: "Backups the entire database into the directory defined in the server config",
+              actionStyle: "button",
+              actionLabel: "Backup Now",
+              icon: "history",
+              onClick: async () => {
+                // TODO: show loading modal switching to success/error depending on res.response.ok
+                const res = await api.POST('/settings/backup');
+              },
+              disabled: (instance) => {
+                return !instance.rawValues['backupsPossible'];
+              },
             },
           ],
         },
